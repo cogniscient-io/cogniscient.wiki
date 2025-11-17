@@ -1,209 +1,266 @@
-# External Agent SDK Documentation
+# GCS (Generic Control System) MCP Client Documentation
 
 ## Overview
-This document provides guidelines and tools for developing external agents that can integrate with the Universal Control System (UCS). External agents are services that run separately from the main UCS application but can be dynamically registered and managed by the system.
+This document provides API documentation for the GCS (Generic Control System) MCP Client, which enables GCS to connect to and interact with external MCP (Model Context Protocol) servers. The client implements the standard MCP protocol for tool discovery and execution, allowing GCS to access tools provided by external MCP servers.
+
+External Agents are simply MCP Servers in this system.
+
+For more information about the Model Context Protocol, see the official [MCP specification](https://modelcontextprotocol.org/).
 
 ## Table of Contents
-1. [Getting Started](#getting-started)
-2. [Base External Agent](#base-external-agent)
-3. [Creating Your First External Agent](#creating-your-first-external-agent)
-4. [Registration Process](#registration-process)
-5. [API Contract](#api-contract)
-6. [Best Practices](#best-practices)
-7. [Examples](#examples)
+1. [Architecture Overview](#architecture-overview)
+2. [MCP Client API Methods](#mcp-client-api-methods)
+3. [Configuration](#configuration)
+4. [Connecting to External MCP Servers](#connecting-to-external-mcp-servers)
+5. [Tool Discovery and Execution](#tool-discovery-and-execution)
+6. [Client Management](#client-management)
+7. [Security](#security)
 
-## Getting Started
+## Architecture Overview
 
-### Prerequisites
-- Python 3.8+
-- FastAPI
-- uvicorn
-- The UCS system for registration
+The GCS MCP Client implements the standard Model Context Protocol (MCP) for connecting to external servers:
 
-### Installation
-To get started, install the required dependencies:
+- **GCS Kernel**: The core orchestration engine that manages all system components
+- **MCPClientManager**: Manages multiple connections to external MCP servers
+- **MCPClient**: Individual client instances that connect to specific MCP servers
+- **MCPConnection**: Handles the underlying streamable HTTP connections
+- **ToolExecutionManager**: Coordinates tool execution between local and remote tools
+- **Registry**: Maintains a registry of all available tools from local and remote sources
 
-```bash
-pip install fastapi uvicorn
+## MCP Client API Methods
+
+The GCS MCP Client implements standard MCP methods for interacting with external servers:
+
+### List Tools
+- `list_tools()`
+- Discovers all tools available on the connected MCP server
+
+Example usage:
+```python
+tools = await client.list_tools()
 ```
 
-## Base External Agent
-
-The `BaseExternalAgent` class provides a foundation for creating external agents. It handles:
-- HTTP server setup using FastAPI
-- Standard endpoints (health check, root info)
-- Dynamic method routing
-- Registration information generation
-- Logging
-
-### Key Methods
-
-#### `__init__(self, name, version, description, host, port, methods)`
-Initialize the external agent with basic metadata.
-
-Parameters:
-- `name` (str): Name of the agent
-- `version` (str): Version of the agent (default: "1.0.0")
-- `description` (str): Description of the agent's functionality
-- `host` (str): Host address for the agent's API server (default: "0.0.0.0")
-- `port` (int): Port for the agent's API server (default: 8001)
-- `methods` (dict): Dictionary of available methods with their metadata
-
-#### `register_method(self, name, description, parameters)`
-Register a method with the agent to make it available for remote calls.
-
-Parameters:
-- `name` (str): Name of the method
-- `description` (str): Description of what the method does
-- `parameters` (dict): Dictionary describing the parameters the method accepts
-
-#### `run(self, host, port)`
-Run the external agent server synchronously.
-
-Parameters:
-- `host` (str): Host address to run the server on (optional)
-- `port` (int): Port to run the server on (optional)
-
-#### `run_async(self, host, port)`
-Run the external agent server asynchronously.
-
-Parameters:
-- `host` (str): Host address to run the server on (optional)
-- `port` (int): Port to run the server on (optional)
-
-#### `get_registration_info(self, endpoint_url, authentication, health_check_url)`
-Get the registration information needed to register this agent with UCS.
-
-Parameters:
-- `endpoint_url` (str): The base URL where this agent is hosted
-- `authentication` (dict): Authentication configuration if required
-- `health_check_url` (str): Custom health check URL (optional)
-
-## Creating Your First External Agent
-
-To create an external agent, inherit from `BaseExternalAgent` and implement your specific methods:
-
-```python
-from src.agents.base_external_agent import BaseExternalAgent
-import requests
-
-class WeatherAgent(BaseExternalAgent):
-    def __init__(self):
-        super().__init__(
-            name="WeatherAgent",
-            version="1.0.0",
-            description="An agent that retrieves weather information"
-        )
-        
-        # Register the methods this agent supports
-        self.register_method(
-            "get_weather", 
-            description="Get current weather for a location", 
-            parameters={
-                "city": {"type": "string", "description": "City name", "required": True},
-                "country_code": {"type": "string", "description": "Country code", "required": True}
-            }
-        )
-    
-    def get_weather(self, city: str, country_code: str) -> dict:
-        """Get current weather for a location."""
-        # Implementation would make API calls to weather service
-        return {
-            "city": city,
-            "country": country_code,
-            "temperature": 22.5,
-            "description": "Partly cloudy"
-        }
-
-if __name__ == "__main__":
-    agent = WeatherAgent()
-    agent.run()
+Example response:
+```json
+{
+  "tools": [
+    {
+      "name": "file_read",
+      "description": "Read content from a file",
+      "parameter_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the file to read"
+          }
+        },
+        "required": ["path"]
+      }
+    }
+  ]
+}
 ```
 
-## Registration Process
+### Call Tool
+- `call_tool(tool_name, arguments)`
+- Executes a specific tool on the connected MCP server with provided arguments
 
-Once your external agent is running, you need to register it with the UCS system using the REST API:
+Example usage:
+```python
+result = await client.call_tool("file_read", {"path": "/path/to/file.txt"})
+```
 
-### 1. Get Registration Info
-Use the `get_registration_info` method to get the required registration information:
+Request format:
+```json
+{
+  "name": "file_read",
+  "arguments": {
+    "path": "/path/to/file.txt"
+  }
+}
+```
+
+Response format:
+```json
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "File content here"
+    }
+  ],
+  "isError": false
+}
+```
+
+### List Prompts
+- `list_prompts()`
+- Discovers all available prompts on the connected MCP server
+
+Example usage:
+```python
+prompts = await client.list_prompts()
+```
+
+### Get Prompt
+- `get_prompt(prompt_name, arguments)`
+- Retrieves a specific prompt from the connected MCP server
+
+Example usage:
+```python
+prompt_content = await client.get_prompt("example_prompt", {"param": "value"})
+```
+
+### Submit Tool Execution (Legacy)
+- `submit_tool_execution(tool_name, params)`
+- Legacy method for submitting tool execution (maintains backward compatibility)
+
+### Get Execution Result (Legacy)
+- `get_execution_result(execution_id)`
+- Legacy method for getting execution results (maintains backward compatibility, though direct polling is not typically supported in MCP)
+
+## Configuration
+
+### MCPConfig Model
+The system uses an MCPConfig model with the following configuration options:
+
+- `server_url`: URL for the MCP server
+- `client_id`: Client identifier for authentication (optional)
+- `client_secret`: Client secret for authentication (optional, auto-generated if not provided)
+- `connection_timeout`: Connection timeout in seconds (default: 30)
+- `request_timeout`: Request timeout in seconds (default: 60)
+- `runtime_data_directory`: Directory to store runtime data including MCP server registry (default: "./runtime_data")
+- `server_registry_filename`: Filename for the MCP server registry file (default: "mcp_servers.json")
+
+## Connecting to External MCP Servers
+
+### Initialize MCP Client Manager
+The MCPClientManager handles connections to multiple external MCP servers:
 
 ```python
-agent = YourAgent()
-registration_info = agent.get_registration_info(
-    endpoint_url="http://your-agent-host:port"
+from gcs_kernel.mcp.client_manager import MCPClientManager
+from gcs_kernel.models import MCPConfig
+
+config = MCPConfig(server_url="http://localhost:8000")
+client_manager = MCPClientManager(config)
+await client_manager.initialize()
+```
+
+### Connect to an External Server
+Connect to an external MCP server to access its tools:
+
+```python
+success = await client_manager.connect_to_server(
+    server_url="http://external-mcp-server:8000",
+    server_name="ExternalToolServer",
+    description="MCP server providing specialized tools"
 )
 ```
 
-### 2. Register with UCS
-Make a POST request to the registration endpoint:
+### Get Client for Server
+Retrieve a specific client for direct communication with an external server:
 
-```bash
-curl -X POST "http://ucs-host:9001/api/agents/external/register" \
-     -H "Authorization: Bearer your-api-key" \
-     -H "Content-Type: application/json" \
-     -d '{
-       "name": "YourAgent",
-       "description": "Your agent description",
-       "version": "1.0.0",
-       "endpoint_url": "http://your-agent-host:port",
-       "methods": {
-         "your_method": {
-           "description": "Description of your method",
-           "parameters": {}
-         }
-       }
-     }'
+```python
+# Get server ID by hashing the URL
+import hashlib
+server_id = hashlib.md5("http://external-mcp-server:8000".encode()).hexdigest()
+
+client = client_manager.get_client(server_id)
+if client:
+    # Use the client to communicate directly
+    tools = await client.list_tools()
 ```
 
-## API Contract
+### List Known Servers
+Get information about all connected or previously registered MCP servers:
 
-External agents must implement the following API contract:
+```python
+# Get basic server IDs
+server_ids = await client_manager.list_known_servers()
 
-### Endpoints
+# Get detailed server information
+server_details = await client_manager.list_known_servers_detailed()
 
-- `GET /` - Return agent metadata (name, version, description, methods)
-- `GET /health` - Return health status of the agent
-- `POST /{method_name}` - Execute the specified method with provided parameters
-
-### Request Format
-
-When UCS calls a method on your external agent, it will send a POST request with the following format:
-```json
-{
-  "a": 10,
-  "b": 20
-}
+# Get standardized server list
+server_list = await client_manager.list_mcp_servers()
 ```
 
-### Response Format
+### Disconnect from Server
+Disconnect from a specific MCP server:
 
-Your agent should return a response in one of these formats:
-
-Success:
-```json
-{
-  "status": "success",
-  "result": { "your": "result" }
-}
+```python
+success = await client_manager.disconnect_from_server(server_id)
 ```
 
-Error:
-```json
-{
-  "status": "error",
-  "message": "Error description"
-}
+## Tool Discovery and Execution
+
+### Auto-Discovery Process
+When connecting to an external MCP server, the system automatically:
+1. Establishes a connection using Streamable HTTP protocol
+2. Lists available tools from the server
+3. Registers discovered tools in the kernel's registry
+4. Makes them available for execution
+
+### Execute Remote Tools
+Execute tools from external MCP servers transparently:
+
+```python
+# Execute a tool from an external server (handled by ToolExecutionManager)
+result = await kernel.tool_execution_manager.execute_tool_for_mcp_client(
+    tool_name="external_tool_name",
+    params={"param1": "value1"}
+)
 ```
 
-## Best Practices
+### Find Client for Specific Tool
+Identify which connected server provides a specific tool:
 
-1. **Error Handling**: Always wrap method calls in try-catch blocks and return appropriate error responses
-2. **Logging**: Use the provided logger to track important events and errors
-3. **Async Operations**: Use async/await for I/O-bound operations to improve performance
-4. **Method Naming**: Use clear, descriptive names for your methods
-5. **Parameter Validation**: Validate input parameters to prevent errors
-6. **Security**: Implement proper authentication if your agent handles sensitive data
+```python
+client = await client_manager.get_client_for_tool("tool_name")
+if client:
+    result = await client.call_tool("tool_name", params)
+```
 
-## Examples
+### Tool Integration
+Tools discovered from external MCP servers are integrated into the kernel's registry and can be accessed alongside local tools. The system handles routing tool calls to the appropriate client automatically.
 
-See `SimpleMathAgent` in `base_external_agent.py` for a complete example implementation.
+## Client Management
+
+### Connection Management
+The MCPClientManager handles the full lifecycle of MCP server connections:
+
+- Connection establishment using streamable HTTP with proper session management
+- Connection monitoring with automatic reconnection for previously registered servers
+- Connection cleanup and graceful shutdown procedures
+- Server registry maintenance to track connection status
+
+### Notification Handlers
+Register handlers for different types of server notifications:
+
+```python
+def on_tool_added(server_id: str, tool_data: dict):
+    print(f"New tool registered from server {server_id}: {tool_data.get('tool_name')}")
+
+client_manager.register_notification_handler("tool_added", on_tool_added)
+```
+
+Available notification types:
+- `tool_added`: When a tool becomes available on a connected server (automatically handled by ToolDiscoveryService)
+- `tool_removed`: When a tool is no longer available on a connected server
+- `tool_updated`: When a tool definition is updated on a connected server
+- `server_status_change`: When connection status changes for a registered server
+
+### Registry Management
+The system maintains a persistent registry of known MCP servers:
+- Stores server metadata including URL, name, description, and capabilities
+- Tracks connection status and last connection time
+- Enables automatic reconnection to previously registered servers on startup
+
+## Security
+
+### Session Management
+- Each MCP server connection has its own dedicated session
+- Sessions are established as async context managers for proper resource disposal
+- Connection failures are handled gracefully with appropriate logging
+- Sessions are terminated properly during system shutdown
